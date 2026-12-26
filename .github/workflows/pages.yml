@@ -1,0 +1,63 @@
+name: Deploy static site to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Configure Pages
+        uses: actions/configure-pages@v5
+      - name: Prepare static site
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p _site
+          cp -R public/. _site/
+          python3 - <<'PY'
+          from pathlib import Path
+          import re
+
+          base = "/iraq-warera-7ayawi-editable/"
+          root = Path("_site")
+          # GitHub Pages project sites live below the repository name. Prefix
+          # only site-local static resource paths; server API routes are not
+          # rewritten because GitHub Pages cannot run Next.js API handlers.
+          path_names = r"(?:assets/|data/|iraq-emblem\.jpg|styles\.css|phase[123]\.css|media\.css|app\.js|phase[123]\.js|media\.js|manifest\.webmanifest|robots\.txt|sitemap\.xml|sw\.js|workbox-[^/]+)"
+          pattern = re.compile(r"(?<![A-Za-z0-9:])/(?:" + path_names + r")")
+          for path in root.rglob("*"):
+              if not path.is_file() or path.suffix.lower() not in {".html", ".js", ".css", ".json", ".webmanifest", ".xml", ".txt"}:
+                  continue
+              text = path.read_text(encoding="utf-8")
+              text = pattern.sub(lambda m: base + m.group(0)[1:], text)
+              if path.name == "manifest.webmanifest":
+                  text = text.replace('"start_url":"/"', f'"start_url":"{base}"')
+                  text = text.replace('"scope":"/"', f'"scope":"{base}"')
+                  text = text.replace('"id":"/"', f'"id":"{base}"')
+              path.write_text(text, encoding="utf-8")
+          PY
+          test -f _site/index.html
+      - name: Upload Pages artifact
+        uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v4
