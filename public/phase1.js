@@ -459,11 +459,15 @@
     const ammoPrice = cfg.ammoType === "none" ? 0 : Number(prices[cfg.ammoType] ?? { lightAmmo: 0.21, ammo: 0.82, heavyAmmo: 3.12 }[cfg.ammoType]);
     const foodPrice = Number(prices[cfg.foodType] ?? { bread: 1.58, steak: 3.73, cookedFish: 8.29 }[cfg.foodType]);
     const foodHealPct = { bread: 10, steak: 20, cookedFish: 35 }[cfg.foodType] || 10;
+    const profile = p1.helpers.getProfile?.() || {};
+    const maxHp = Math.max(50, Number(profile.maxHp ?? profile.hpMax ?? cfg.maxHp ?? 100));
+    const hpPerHit = Math.max(1, Number(cfg.hpPerHit ?? maxHp * 0.1));
     const avgHitDmg = Math.max(10, Number(cfg.attack || 120) * ammoMult * (1 + Number(cfg.pillBonus || 0) / 100));
-    const foodCostPerHit = (10 / foodHealPct) * foodPrice;
+    const hpRestoredPerFood = maxHp * foodHealPct / 100;
+    const foodCostPerHit = (hpPerHit / Math.max(1, hpRestoredPerFood)) * foodPrice;
     const costPerHit = ammoPrice + foodCostPerHit;
     const costPer1k = costPerHit / (avgHitDmg / 1000);
-    return { avgHitDmg, ammoPrice, foodPrice, costPerHit, costPer1k };
+    return { avgHitDmg, ammoPrice, foodPrice, costPerHit, costPer1k, maxHp, hpPerHit, hpRestoredPerFood };
   }
 
   function calcSideProfit(side, strike) {
@@ -1070,7 +1074,7 @@
         .sort((x, y) => y.best.netPer1k - x.best.netPer1k)
         .slice(0, 8);
       const lines = top.map(({ b, best }) => `• **${b.regionName}** (أفضل جانب: ${best.label}) — صافي: \`${best.netPer1k >= 0 ? "+" : ""}$${best.netPer1k.toFixed(2)}/1K\` | بونتي: \`$${best.bountyPer1k.toFixed(2)}\` | لوت: \`$${best.lootPer1k.toFixed(2)}\` | أسهل لوت: \`${b.easiestLootDmg ? fmtShort(b.easiestLootDmg) : "—"}\``);
-      copyText(`💹 **رادار الجبهات حسب صافي الربح — العراق (7ayawi)**\nتكلفة الضربة: \`$${strike.costPer1k.toFixed(2)}/1K\` (${p1.radarNet.ammoType} / ${p1.radarNet.foodType})\n${lines.join("\n")}`);
+      copyText(`💹 **رادار الجبهات حسب صافي الربح — العراق (7ayawi)**\nتكلفة الضربة: \`$${strike.costPer1k.toFixed(2)}/1K\` (${p1.radarNet.ammoType} / ${p1.radarNet.foodType}) · Max HP ${strike.maxHp} · خسارة/ضربة ${strike.hpPerHit}\n${lines.join("\n")}`);
     } else if (kind === "audit" && p1.newcomers) {
       const flagged = p1.newcomers.newcomers.filter((n) => n.hasIssues).slice(0, 15);
       const lines = flagged.map((n) => `• **${n.username}** (Lvl ${n.level}): ${n.issues.map((i) => i.label).join("، ")}`);

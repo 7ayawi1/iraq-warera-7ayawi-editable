@@ -35,6 +35,7 @@
     intel: null,
     intelLoading: false,
     intelErr: "",
+    intelRequest: null,
 
     // Versus state
     vsMode: "country", // country | mu | player
@@ -46,7 +47,7 @@
 
     // Strategy state (Burn + Pathfinder)
     strategySub: "burn", // burn | pathfinder
-    stock: loadJson(STOCK_KEY, { paper: 5000, oil: 1000, paperAlert: 1000, oilAlert: 250, orgCoins: 0, updatedAt: 0 }),
+    stock: loadJson(STOCK_KEY, { paper: null, oil: null, paperAlert: null, oilAlert: null, orgCoins: 0, updatedAt: 0 }),
     stockLoadedRemote: false,
     pfResource: "all", // all | uranium | rareEarths | lithium | gold | diamonds | coal
     pfFilter: "all", // all | hostile | clean
@@ -158,26 +159,30 @@
 
   /* ===================== LOADERS ===================== */
   async function fetchIntel(force = false) {
-    if (p2.intelLoading) return;
+    if (p2.intelRequest) return p2.intelRequest;
     p2.intelLoading = true;
     p2.intelErr = "";
     p2.helpers.rerender();
-    try {
-      const res = await fetch(`/api/phase2/intel${force ? "?refresh=1" : ""}`, { cache: "no-store" });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
-      p2.intel = data;
-      if (!p2.stockLoadedRemote) {
-        p2.stockLoadedRemote = true;
-        loadRemoteStock();
+    p2.intelRequest = (async () => {
+      try {
+        const res = await fetch(`/api/phase2/intel${force ? "?refresh=1" : ""}`, { cache: "no-store" });
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok) throw new Error(data.error || "HTTP " + res.status);
+        p2.intel = data;
+        if (!p2.stockLoadedRemote) {
+          p2.stockLoadedRemote = true;
+          loadRemoteStock();
+        }
+      } catch (e) {
+        p2.intelErr = e.message || "تعذّر جلب بيانات المرحلة الثانية";
+      } finally {
+        p2.intelLoading = false;
+        p2.intelRequest = null;
+        p2.helpers.rerender();
+        window.Phase3?.refreshAdvisor?.();
       }
-    } catch (e) {
-      p2.intelErr = e.message || "تعذّر جلب بيانات المرحلة الثانية";
-    } finally {
-      p2.intelLoading = false;
-      p2.helpers.rerender();
-      window.Phase3?.refreshAdvisor?.();
-    }
+    })();
+    return p2.intelRequest;
   }
 
   async function loadRemoteStock() {
@@ -497,8 +502,8 @@
     if (p2.intelLoading && !p2.intel) {
       return `<div class="loading-box"><div class="spinner"></div><p>جاري تحميل ${esc(title)} من خوادم WarEra الحية...</p></div>`;
     }
-    if (p2.intelErr && !p2.intel) {
-      return `<div class="panel" style="text-align:center"><p class="crimson-text" style="margin-bottom:10px">${esc(p2.intelErr)}</p><button type="button" class="btn-primary" data-p2-refresh="1">إعادة المحاولة</button></div>`;
+    if (p2.intelErr) {
+      return `<div class="panel" style="text-align:center"><p class="crimson-text" style="margin-bottom:10px">تعذّر تحديث بيانات المرحلة الثانية: ${esc(p2.intelErr)}</p><button type="button" class="btn-primary" data-p2-refresh="1">إعادة المحاولة يدويًا</button>${p2.intel ? `<p class="muted" style="margin-top:8px">تُعرض آخر بيانات ناجحة إلى حين إعادة المحاولة.</p>` : ""}</div>`;
     }
     return "";
   }
@@ -660,15 +665,18 @@
     if (!p2.intel) return "";
 
     const { burn, pathfinder } = p2.intel;
-    const oilHrs = burn.oilPerHour > 0 ? (Number(p2.stock.oil || 0) / burn.oilPerHour) : null;
+    const hasRealStock = Number(p2.stock.updatedAt || 0) > 0 && Number.isFinite(Number(p2.stock.oil)) && Number.isFinite(Number(p2.stock.paper));
+    const oilHrs = hasRealStock && burn.oilPerHour > 0 ? (Number(p2.stock.oil) / burn.oilPerHour) : null;
     const oilDays = oilHrs !== null ? oilHrs / 24 : null;
-    const paperDays = burn.estimatedPaperPerDay > 0 ? (Number(p2.stock.paper || 0) / burn.estimatedPaperPerDay) : null;
-    const oilStatus = Number(p2.stock.oil || 0) <= Number(p2.stock.oilAlert || 0) ? "crit" : (oilDays !== null && oilDays < 3 ? "warn" : "ok");
-    const paperStatus = Number(p2.stock.paper || 0) <= Number(p2.stock.paperAlert || 0) ? "crit" : (paperDays !== null && paperDays < 3 ? "warn" : "ok");
-    const oilPct = Math.min(100, Math.max(4, Math.round((Number(p2.stock.oil || 0) / Math.max(1, (burn.oilPerDay || 100) * 7)) * 100)));
-    const paperPct = Math.min(100, Math.max(4, Math.round((Number(p2.stock.paper || 0) / Math.max(1, (burn.estimatedPaperPerDay || 200) * 7)) * 100)));
+    const paperDays = hasRealStock && burn.estimatedPaperPerDay > 0 ? (Number(p2.stock.paper) / burn.estimatedPaperPerDay) : null;
+    const oilStatus = !hasRealStock ? "unset" : Number(p2.stock.oil) <= Number(p2.stock.oilAlert || 0) ? "crit" : (oilDays !== null && oilDays < 3 ? "warn" : "ok");
+    const paperStatus = !hasRealStock ? "unset" : Number(p2.stock.paper) <= Number(p2.stock.paperAlert || 0) ? "crit" : (paperDays !== null && paperDays < 3 ? "warn" : "ok");
+    const oilPct = !hasRealStock ? 0 : Math.min(100, Math.max(4, Math.round((Number(p2.stock.oil) / Math.max(1, (burn.oilPerDay || 100) * 7)) * 100)));
+    const paperPct = !hasRealStock ? 0 : Math.min(100, Math.max(4, Math.round((Number(p2.stock.paper) / Math.max(1, (burn.estimatedPaperPerDay || 200) * 7)) * 100)));
+    const stockStatus = !hasRealStock ? `<div class="p2-note" style="margin:0 0 12px">ℹ️ لم يُدخل مخزون النفط والورق الحقيقي بعد؛ لن تظهر تحذيرات النقص حتى تحفظ القيم الفعلية.</div>` : "";
 
     const burnView = `
+      ${stockStatus}
       <div class="p1-kpi-grid">
         <div class="p1-kpi gold">
           <span class="p1-kpi-label">خزينة العراق الحالية</span>
@@ -696,16 +704,16 @@
         <div class="p2-card ${oilStatus === "crit" ? "p2-card-crimson" : "p2-card-emerald"}" style="margin:0">
           <div class="p2-section-head" style="margin-bottom:6px">
             <div class="p2-section-title">🛢️ شريط استنزاف النفط (Oil Burn)</div>
-            <span class="p2-badge ${oilStatus === "crit" ? "enemy" : oilStatus === "warn" ? "gold" : "iraq"}">${oilStatus === "crit" ? "تنبيه حرج" : oilStatus === "warn" ? "مراقبة" : "مستقر"}</span>
+            <span class="p2-badge ${oilStatus === "crit" ? "enemy" : oilStatus === "warn" ? "gold" : "iraq"}">${oilStatus === "unset" ? "بانتظار الإدخال" : oilStatus === "crit" ? "تنبيه حرج" : oilStatus === "warn" ? "مراقبة" : "مستقر"}</span>
           </div>
           <div class="p2-burn-bar-wrap">
             <div class="p2-burn-track"><div class="p2-burn-fill ${oilStatus}" style="width:${oilPct}%"></div></div>
             <div class="p2-burn-meta">
-              <span>المتاح: <strong class="mono">${fmt(p2.stock.oil)}</strong> نفط</span>
+              <span>المتاح: <strong class="mono">${hasRealStock ? fmt(p2.stock.oil) : "—"}</strong> نفط</span>
               <span>الصرف/ساعة: <strong class="mono">${fmt(burn.oilPerHour)}</strong> · اليوم: <strong class="mono">${fmt(burn.oilPerDay)}</strong> ($${fmt(burn.dailyOilCostUsd)})</span>
             </div>
             <div class="p2-burn-meta">
-              <span>المدة المتوقعة: <strong>${oilDays !== null ? `${oilDays.toFixed(1)} يوم (${Math.round(oilHrs)} ساعة)` : "لا يوجد استهلاك نفطي مفعّل حالياً"}</strong></span>
+              <span>المدة المتوقعة: <strong>${oilDays !== null ? `${oilDays.toFixed(1)} يوم (${Math.round(oilHrs)} ساعة)` : hasRealStock ? "لا يوجد استهلاك نفطي مفعّل حالياً" : "بانتظار مخزون حقيقي"}</strong></span>
               <span>حد التنبيه: <span class="mono">${fmt(p2.stock.oilAlert)}</span></span>
             </div>
           </div>
@@ -714,16 +722,16 @@
         <div class="p2-card ${paperStatus === "crit" ? "p2-card-crimson" : "p2-card-gold"}" style="margin:0">
           <div class="p2-section-head" style="margin-bottom:6px">
             <div class="p2-section-title">📜 شريط استنزاف الورق (Paper Burn)</div>
-            <span class="p2-badge ${paperStatus === "crit" ? "enemy" : paperStatus === "warn" ? "gold" : "iraq"}">${paperStatus === "crit" ? "تنبيه حرج" : paperStatus === "warn" ? "مراقبة" : "مستقر"}</span>
+            <span class="p2-badge ${paperStatus === "crit" ? "enemy" : paperStatus === "warn" ? "gold" : "iraq"}">${paperStatus === "unset" ? "بانتظار الإدخال" : paperStatus === "crit" ? "تنبيه حرج" : paperStatus === "warn" ? "مراقبة" : "مستقر"}</span>
           </div>
           <div class="p2-burn-bar-wrap">
             <div class="p2-burn-track"><div class="p2-burn-fill ${paperStatus}" style="width:${paperPct}%"></div></div>
             <div class="p2-burn-meta">
-              <span>المتاح: <strong class="mono">${fmt(p2.stock.paper)}</strong> ورق</span>
+              <span>المتاح: <strong class="mono">${hasRealStock ? fmt(p2.stock.paper) : "—"}</strong> ورق</span>
               <span>تقدير/أمر دولة: <strong class="mono">${fmt(burn.paperPerOrder)}</strong> ورق</span>
             </div>
             <div class="p2-burn-meta">
-              <span>تقدير كفاية الأوامر: <strong>${paperDays !== null ? `~${Math.floor(Number(p2.stock.paper || 0) / Math.max(1, burn.paperPerOrder))} أمر دولة (${paperDays.toFixed(1)} يوم)` : "—"}</strong></span>
+              <span>تقدير كفاية الأوامر: <strong>${paperDays !== null ? `~${Math.floor(Number(p2.stock.paper) / Math.max(1, burn.paperPerOrder))} أمر دولة (${paperDays.toFixed(1)} يوم)` : "بانتظار مخزون حقيقي"}</strong></span>
               <span>حد التنبيه: <span class="mono">${fmt(p2.stock.paperAlert)}</span></span>
             </div>
           </div>
@@ -733,17 +741,13 @@
       <section class="p2-card" style="margin-top:14px">
         <div class="p2-section-head" style="margin-bottom:6px">
           <div class="p2-section-title">✏️ تحديث مخزون الخزينة (يُحفظ بالخادم + المتصفح)</div>
-          <div class="p2-btn-row">
-            <button type="button" class="p2-btn-ghost" data-p2-quick-add="paper:500">+500 ورق</button>
-            <button type="button" class="p2-btn-ghost" data-p2-quick-add="oil:200">+200 نفط</button>
-            <button type="button" class="p2-btn-ghost" data-p2-quick-add="oil:1000">+1000 نفط</button>
-          </div>
+          <div class="p2-btn-row"><span class="muted" style="font-size:0.76rem">أدخل القيم الحقيقية يدويًا قبل تفعيل التنبيهات.</span></div>
         </div>
         <div class="p2-stock-form" id="p2-stock-form">
-          <div class="p2-field"><label>مخزون الورق</label><input class="p2-input mono" type="number" min="0" id="p2-st-paper" value="${esc(p2.stock.paper)}" /></div>
-          <div class="p2-field"><label>مخزون النفط</label><input class="p2-input mono" type="number" min="0" id="p2-st-oil" value="${esc(p2.stock.oil)}" /></div>
-          <div class="p2-field"><label>حد تنبيه الورق</label><input class="p2-input mono" type="number" min="0" id="p2-st-palert" value="${esc(p2.stock.paperAlert)}" /></div>
-          <div class="p2-field"><label>حد تنبيه النفط</label><input class="p2-input mono" type="number" min="0" id="p2-st-oalert" value="${esc(p2.stock.oilAlert)}" /></div>
+          <div class="p2-field"><label>مخزون الورق</label><input class="p2-input mono" type="number" min="0" id="p2-st-paper" value="${esc(p2.stock.paper ?? "")}" /></div>
+          <div class="p2-field"><label>مخزون النفط</label><input class="p2-input mono" type="number" min="0" id="p2-st-oil" value="${esc(p2.stock.oil ?? "")}" /></div>
+          <div class="p2-field"><label>حد تنبيه الورق</label><input class="p2-input mono" type="number" min="0" id="p2-st-palert" value="${esc(p2.stock.paperAlert ?? "")}" /></div>
+          <div class="p2-field"><label>حد تنبيه النفط</label><input class="p2-input mono" type="number" min="0" id="p2-st-oalert" value="${esc(p2.stock.oilAlert ?? "")}" /></div>
           <div class="p2-field"><label>عملات المؤسسة</label><input class="p2-input mono" type="number" min="0" id="p2-st-org" value="${esc(p2.stock.orgCoins || 0)}" /></div>
           <button type="button" class="btn-primary" id="p2-st-save">حفظ المخزون</button>
         </div>

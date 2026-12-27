@@ -256,8 +256,10 @@
         if (oilDays < 3) {
           tips.push({ cls: "crit", title: "🛢️ تحذير نفط حرج!", text: `النفط المسجّل (${fmt(stock.oil)}) يكفي تقريباً ${oilDays.toFixed(1)} يوم فقط (الاستهلاك ${fmt(b.oilPerDay)}/يوم).` });
           cmdLines.push(`• عاجل لوزارة الاقتصاد: تزويد الخزينة بـ **${fmt(Math.ceil(b.oilPerDay * 3))} نفط** لتغطية 3 أيام.`);
-        } else {
+        } else if (hasRealStock) {
           tips.push({ cls: "", title: "🛢️ وضع النفط مستقر", text: `الاستهلاك اليومي ${fmt(b.oilPerDay)} نفط ($${fmt(b.dailyOilCostUsd)}). خزينة العراق: $${fmt(b.countryMoney)}.` });
+        } else {
+          tips.push({ cls: "", title: "🛢️ بانتظار مخزون النفط الحقيقي", text: "أدخل مخزون النفط والورق الفعلي في تبويب التوسع والموارد لتفعيل تحذيرات النقص." });
         }
       }
       if (b.economyItems?.length) {
@@ -400,6 +402,7 @@
     renderSimTab,
     bindEvents,
     openAdvisor: () => { p3.advisorOpen = true; renderAdvisorDrawer(); },
+    isSimpleMode: () => p3.simpleMode,
     refreshAdvisor: () => { if (p3.advisorOpen) renderAdvisorDrawer(); },
   };
 })();

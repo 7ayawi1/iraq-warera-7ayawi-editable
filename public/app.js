@@ -155,6 +155,7 @@
     const rk = iq.rankings || {};
     const topDonors = d.donors.slice(0, 5);
     const topPlayers = d.players.slice(0, 5);
+    const playerMeta = d.playersMeta || {};
     const pres = d.government?.president;
     const vp = d.government?.vicePresident;
 
@@ -250,7 +251,7 @@
         <div class="panel">
           <div class="panel-head">
             <h3>نخبة المقاتلين والقيادة</h3>
-            <button type="button" class="quick-chip" data-go="players">كل اللاعبين (${d.players.length})</button>
+            <button type="button" class="quick-chip" data-go="players">كل اللاعبين (${fmt(playerMeta.totalCount ?? d.players.length)})</button>
           </div>
           <div class="person-list">
             ${pres ? `
@@ -397,11 +398,17 @@
     else if (state.playerSort === "wealth") list.sort((a, b) => (b.rankings?.userWealth?.value || 0) - (a.rankings?.userWealth?.value || 0));
     else if (state.playerSort === "level") list.sort((a, b) => (b.level || 0) - (a.level || 0));
 
+    const playerMeta = state.data.playersMeta || {};
+    const loaded = Number(playerMeta.loaded ?? state.data.players.length);
+    const total = Math.max(loaded, Number(playerMeta.totalCount ?? loaded));
+    const progress = total ? Math.min(100, Math.round((loaded / total) * 100)) : 0;
     return `
       <div class="section-head">
         <div>
           <h2>لاعبو العراق والنخبة</h2>
           <p>${state.data.stats.playersWithAvatars} لاعباً بصورهم الحقيقية · تم دمج قادة الحكومة والأحزاب والمتبرعين والوافدين الجدد</p>
+          <div class="p1-note" style="margin-top:8px">تحميل اللاعبين: <strong class="mono">${fmt(loaded)} / ${fmt(total)}</strong> · ${progress}% · ${playerMeta.complete === false ? "التصفح غير مكتمل" : "كل صفحات cursor محملة مع إزالة التكرارات"}</div>
+          <div class="bar-track" style="margin-top:6px;max-width:520px"><div class="bar-fill" style="width:${progress}%"></div></div>
         </div>
       </div>
 
@@ -694,7 +701,8 @@
   function render() {
     if (!state.data) return;
     document.getElementById("count-donors").textContent = state.data.donors.length;
-    document.getElementById("count-players").textContent = state.data.players.length;
+    const playerCount = state.data.playersMeta?.totalCount ?? state.data.stats?.totalPlayers ?? state.data.players.length;
+    document.getElementById("count-players").textContent = fmt(playerCount);
     const when = new Date(state.data.fetchedAt).toLocaleString("ar-IQ", { hour: "2-digit", minute: "2-digit", day: "numeric", month: "short" });
     document.getElementById("sync-status").innerHTML = `آخر تحديث: <strong>${when}</strong> · الحالة: <span class="mono gold-text">${esc(state.data.cacheStatus || "LIVE")}</span>`;
 
@@ -834,6 +842,7 @@
       if (!res.ok) throw new Error("HTTP " + res.status);
       state.data = await res.json();
       render();
+      window.Phase3?.refreshAdvisor?.();
       if (refresh) showToast("تم تحديث بيانات العراق والتحالف مباشرة من WarEra!");
     } catch {
       try {
@@ -862,7 +871,10 @@
 
     document.querySelectorAll(".nav-tab").forEach((btn) => {
       btn.addEventListener("click", () => {
-        state.tab = btn.dataset.tab;
+        const requestedTab = btn.dataset.tab;
+        const hiddenInSimpleMode = ["readiness", "newcomers", "strategy", "analytics", "api"].includes(requestedTab)
+          && window.Phase3?.isSimpleMode?.();
+        state.tab = hiddenInSimpleMode ? "overview" : requestedTab;
         render();
         window.scrollTo({ top: 0, behavior: "smooth" });
       });
@@ -945,7 +957,9 @@
         getAppData: () => state.data,
         getCurrentTab: () => state.tab,
         switchTab: (tab) => {
-          state.tab = tab;
+          const hiddenInSimpleMode = ["readiness", "newcomers", "strategy", "analytics", "api"].includes(tab)
+            && window.Phase3?.isSimpleMode?.();
+          state.tab = hiddenInSimpleMode ? "overview" : tab;
           render();
           window.scrollTo({ top: 0, behavior: "smooth" });
         },

@@ -63,14 +63,56 @@ async function readSnapshotFallback(): Promise<AnyObj | null> {
   }
 }
 
+async function collectCountryUsers(
+  firstPage: AnyObj | null,
+  headers: Record<string, string>,
+): Promise<{ items: AnyObj[]; totalCount: number | null; pages: number; duplicatesRemoved: number; complete: boolean }> {
+  const byId = new Map<string, AnyObj>();
+  let page = firstPage;
+  let pages = 0;
+  let duplicatesRemoved = 0;
+  const seenCursors = new Set<string>();
+  let complete = false;
+  let totalCount: number | null = Number.isFinite(Number(page?.totalCount)) ? Number(page?.totalCount) : null;
+
+  while (page && pages < 10000) {
+    pages++;
+    for (const item of Array.isArray(page.items) ? page.items : []) {
+      if (!item?._id) continue;
+      if (byId.has(item._id)) duplicatesRemoved++;
+      else byId.set(item._id, item);
+    }
+    if (totalCount === null) {
+      const candidate = page?.totalCount ?? page?.totalItems ?? page?.count;
+      if (Number.isFinite(Number(candidate))) totalCount = Number(candidate);
+    }
+    const next = typeof page?.nextCursor === "string" && page.nextCursor ? page.nextCursor : null;
+    if (!next) {
+      complete = true;
+      break;
+    }
+    if (seenCursors.has(next)) break;
+    seenCursors.add(next);
+    page = await trpcCall("user.getUsersByCountry", { countryId: IRAQ_ID, limit: 100, cursor: next }, headers);
+  }
+
+  return {
+    items: [...byId.values()],
+    totalCount,
+    pages,
+    duplicatesRemoved,
+    complete,
+  };
+}
+
 async function buildLiveBundle(headers: Record<string, string>) {
-  const [countries, alliancesResp, gov, donResp, partiesResp, usersResp, battlesResp, regsObj] = await Promise.all([
+  const [countries, alliancesResp, gov, donResp, partiesResp, usersPage1, battlesResp, regsObj] = await Promise.all([
     trpcCall("country.getAllCountries", undefined, headers),
     trpcCall("alliance.getManyPaginated", { limit: 50 }, headers),
     trpcCall("government.getByCountryId", { countryId: IRAQ_ID }, headers),
     trpcCall("donation.getManyPaginated", { countryId: IRAQ_ID, limit: 50 }, headers),
     trpcCall("party.getManyPaginated", { countryId: IRAQ_ID, limit: 20 }, headers),
-    trpcCall("user.getUsersByCountry", { countryId: IRAQ_ID, limit: 30 }, headers),
+    trpcCall("user.getUsersByCountry", { countryId: IRAQ_ID, limit: 100 }, headers),
     trpcCall("battle.getBattles", { isActive: true, limit: 100 }, headers),
     trpcCall("region.getRegionsObject", undefined, headers),
   ]);
@@ -103,9 +145,10 @@ async function buildLiveBundle(headers: Record<string, string>) {
   const defensivePacts = (iraq.defensivePacts || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
   const warsWith = (iraq.warsWith || []).map((id: string) => shrinkCountry(byId.get(id))).filter(Boolean);
 
+  const usersBundle = await collectCountryUsers(usersPage1, headers);
   const donRaw: AnyObj[] = [...(donResp?.items || [])].sort((a, b) => (b.amount || 0) - (a.amount || 0)).slice(0, 40);
   const partiesRaw: AnyObj[] = partiesResp?.items || [];
-  const usersRaw: AnyObj[] = usersResp?.items || [];
+  const usersRaw: AnyObj[] = usersBundle.items;
 
   const uidSet = new Set<string>();
   for (const id of [gov?.president, gov?.vicePresident]) if (typeof id === "string") uidSet.add(id);
@@ -153,6 +196,11 @@ async function buildLiveBundle(headers: Record<string, string>) {
       cacheSet(ck, compact, 10 * 60 * 1000);
     }
   });
+
+  // Keep every paginated country user in the public bundle; lite calls enrich the important subset.
+  for (const user of usersRaw) {
+    if (user?._id && !usersMap.has(user._id)) usersMap.set(user._id, user);
+  }
 
   const pastaIds = new Set<string>([...allianceMembers.map((m) => m._id), iraq._id]);
   const battles = (battlesResp?.items || [])
@@ -251,7 +299,19 @@ async function buildLiveBundle(headers: Record<string, string>) {
     })),
     regions,
     battles,
+    playersMeta: {
+      loaded: players.length,
+      totalCount: usersBundle.totalCount ?? Number(iraq.currentPopulation || 0),
+      totalCountSource: usersBundle.totalCount !== null ? "totalCount" : "country.currentPopulation",
+      pagesLoaded: usersBundle.pages,
+      duplicatesRemoved: usersBundle.duplicatesRemoved,
+      complete: usersBundle.complete,
+    },
     stats: {
+      totalPlayers: usersBundle.totalCount ?? Number(iraq.currentPopulation || 0),
+      loadedPlayers: players.length,
+      playersPagesLoaded: usersBundle.pages,
+      playersDuplicatesRemoved: usersBundle.duplicatesRemoved,
       totalDonatedTop40: Math.round(donors.reduce((s, d) => s + (d.amount || 0), 0) * 100) / 100,
       donorsWithAvatars: donors.filter((d) => d.avatarUrl).length,
       playersWithAvatars: players.filter((p) => p.avatarUrl).length,
